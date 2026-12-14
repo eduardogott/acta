@@ -1,0 +1,17 @@
+# Configuração do projeto no Cloudflare Pages. Existe por um motivo só: o
+# KV das tentativas de login (servidor/sessao.js), que precisa de binding.
+#
+# O deploy (.github/workflows/deploy.yml) acha ou cria o namespace
+# "acta-tentativas" e escreve o id abaixo — só na cópia do runner; o
+# arquivo commitado fica com o marcador. Também troca o name se o projeto
+# tiver outro nome (variável CLOUDFLARE_PAGES_PROJECT).
+#
+# Os segredos (ACTA_USUARIO, ACTA_SENHA, ACTA_SEGREDO) não ficam aqui:
+# são secrets do projeto. Ver README, seção "Login".
+name = "acta"
+pages_build_output_dir = "./dist"
+compatibility_date = "2025-10-01"
+
+[[kv_namespaces]]
+binding = "TENTATIVAS"
+id = "00000000000000000000000000000000"

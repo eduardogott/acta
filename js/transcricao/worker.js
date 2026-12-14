@@ -99,8 +99,9 @@ async function comoBlobURL(url, tipo) {
   }
 
   if (!resposta) {
-    // credentials omit: o site fica atrás de Basic Auth, e mandar
-    // credenciais para uma origem que responde ACAO:* quebraria o CORS.
+    // credentials omit: nada do login deste site tem por que ir para
+    // outra origem, e credenciais para uma origem que responde ACAO:*
+    // quebrariam o CORS.
     resposta = await fetch(url, { credentials: "omit" });
     if (!resposta.ok) throw new Error("HTTP " + resposta.status + " em " + url);
     if (cache) {

@@ -130,9 +130,40 @@
     titulo.appendChild(link);
   }
 
+  /**
+   * O botão de sair, ao lado do de tema. É um formulário POST (e não um
+   * link) porque /sair muda estado: o middleware recusa sair por GET.
+   * Fica fora do <nav> de propósito — o menu é só a lista de ferramentas.
+   */
+  function botaoDeSair() {
+    const cabecalho = document.querySelector(".site-header");
+    if (!cabecalho || cabecalho.querySelector(".form-sair")) return;
+    const form = document.createElement("form");
+    form.className = "form-sair";
+    form.method = "post";
+    form.action = "/sair";
+    const botao = document.createElement("button");
+    botao.type = "submit";
+    botao.className = "botao-sair";
+    botao.textContent = "Sair";
+    botao.title = "Encerrar a sessão neste navegador";
+    form.appendChild(botao);
+
+    // O cabeçalho distribui os filhos com space-between; um quarto item
+    // ficaria solto no meio. Tema e sair vão juntos num grupo só.
+    const grupo = document.createElement("div");
+    grupo.className = "acoes-cabecalho";
+    const tema = cabecalho.querySelector(".theme-toggle");
+    if (tema) cabecalho.insertBefore(grupo, tema);
+    else cabecalho.appendChild(grupo);
+    if (tema) grupo.appendChild(tema);
+    grupo.appendChild(form);
+  }
+
   function montar() {
     const atual = paginaAtual();
     ligarAMarca(atual);
+    botaoDeSair();
 
     const nav = document.querySelector(".site-nav");
     if (!nav) return;

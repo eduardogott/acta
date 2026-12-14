@@ -1,0 +1,46 @@
+# Roda a suíte de testes (tests/rodar.ps1, no Edge headless do runner
+# Windows), os testes do login (tests/servidor.test.mjs, no Node) e
+# confere que o site monta e que a Pages Function compila.
+# Pushes na main são testados pelo deploy.yml, que chama este workflow
+# antes de publicar.
+name: CI
+
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    # rodar.ps1 foi feito para Windows: Edge, Python e PowerShell já vêm
+    # instalados no runner. Inclui os casos lentos (transcrição e
+    # conversão), que baixam o Whisper e o núcleo do ffmpeg: são
+    # justamente os que já quebraram em produção.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Testes
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File tests\rodar.ps1
+
+  montagem:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Monta dist/
+        run: scripts/montar.sh
+      - name: Testes do login (functions/ e servidor/)
+        run: node --test tests/servidor.test.mjs
+      - name: Compila a Pages Function (functions/_middleware.js)
+        run: npx --yes wrangler@4.173.1 pages functions build --outdir "$RUNNER_TEMP/functions"
