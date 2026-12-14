@@ -156,6 +156,8 @@ js/
     pdfs/            os PDFs em si, largados aqui a partir do Office
 
 tests/                     servidor.py, gerar.py, rodar.ps1, casos/
+scripts/montar.sh          monta dist/ para o deploy (ver "Deploy")
+.github/workflows/         CI e deploy no Cloudflare Pages
 functions/_middleware.js   Basic Auth + COOP/COEP em toda rota
 _headers                   os mesmos cabeçalhos, como documentação/fallback
 ```
@@ -309,7 +311,8 @@ o que torna barato acrescentar um tipo novo: um bloco `cenario()` com as
 respostas de um lado e o parágrafo do outro. Quem prova que o formulário
 é respondível é `tests/casos/index.js`, clicando de verdade.
 
-Não há CI.
+No GitHub Actions, a suíte roda inteira (casos lentos inclusive) num
+runner Windows a cada push e pull request — ver "Deploy" abaixo.
 
 ## Rodapé e carimbo de versão
 
@@ -329,15 +332,53 @@ tinha na tela.
 - Sem carimbo, a linha não é escrita: melhor uma linha a menos do que
   "undefined" na tela.
 
-Como não há build step, quem preenche o valor real é o **comando de build
-do Cloudflare Pages** (Settings → Builds & deployments → Build command):
+Quem preenche o valor real é o `scripts/montar.sh`, no deploy (ver
+"Deploy" abaixo): ele copia o site para `dist/` e reescreve lá o
+`versao.js` com o hash do commit. O arquivo commitado continua com `"dev"`.
 
-```
-echo "window.ACTA_VERSAO = \"$CF_PAGES_COMMIT_SHA\";" > js/comum/versao.js
-```
 
-Sem esse comando o site continua funcionando — o rodapé só mostra
-"versão local (dev)".
+## Deploy
+
+Todo push na `main` roda os testes e, se passarem, publica no Cloudflare
+Pages (`.github/workflows/deploy.yml`). Dá para rodar à mão também:
+**Actions → Deploy → Run workflow**. Em outros branches e em pull
+requests roda só o CI (`.github/workflows/ci.yml`), sem publicar.
+
+| Job | Onde | O que faz |
+| --- | --- | --- |
+| `testes` | Windows | `tests\rodar.ps1`, todos os casos, no Edge headless |
+| `montagem` | Linux | `scripts/montar.sh` e compila `functions/_middleware.js` |
+| `deploy` | Linux | só na `main`, depois dos dois acima |
+
+O deploy monta `dist/` com `scripts/montar.sh` (só as páginas, `css/`,
+`js/` e `_headers` — README, TODO e `tests/` não vão para o ar), cria o
+projeto no Pages se ele não existir e roda `wrangler pages deploy` a
+partir da raiz, que é o que faz o `functions/` subir junto.
+
+Configuração, uma vez, no GitHub: **Settings → Secrets and variables →
+Actions**.
+
+| Secret | Valor |
+| --- | --- |
+| `CLOUDFLARE_ACCOUNT_ID` | painel do Cloudflare → Workers & Pages → Account ID (à direita) |
+| `CLOUDFLARE_API_TOKEN` | painel → My Profile → API Tokens → Create Token → Custom token, permissão **Account → Cloudflare Pages → Edit** |
+| `BASIC_AUTH_USER`, `BASIC_AUTH_PASS` | opcionais. Se existirem, cada deploy os grava como secrets do projeto; se não, valem os do painel do Pages. Sem nenhum dos dois o middleware recusa todo acesso (falha fechado). |
+
+O projeto se chama `acta` no Pages; para outro nome, crie a variável
+`CLOUDFLARE_PAGES_PROJECT` (aba *Variables*, mesma tela).
+
+**Se o projeto já estava ligado ao GitHub pelo painel do Cloudflare**,
+desligue os builds automáticos dele (Settings → Builds → Branch control)
+e apague o comando de build antigo: senão cada commit é publicado duas
+vezes, e a versão do painel sobe sem passar pelos testes. O deploy avisa
+com um *warning* quando encontra o projeto nesse estado.
+
+Para publicar do próprio computador:
+
+```sh
+scripts/montar.sh
+npx wrangler@4.173.1 pages deploy dist --project-name acta --branch main
+```
 
 ## Conversor de mídia (`conversor.html`)
 

@@ -18,3 +18,5 @@ tests/build/
 tests/relato.txt
 
 docs/
+# Saída de scripts/montar.sh (deploy)
+dist/

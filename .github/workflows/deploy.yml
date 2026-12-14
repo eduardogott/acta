@@ -1,0 +1,101 @@
+# Publica o site no Cloudflare Pages: monta dist/ (scripts/montar.sh, que
+# também carimba a versão no rodapé), cria o projeto se não existir e faz
+# o deploy de produção junto com functions/_middleware.js. Roda depois que
+# os testes passam na main, ou à mão pela aba Actions ("Run workflow").
+#
+# Secrets do repositório (Settings > Secrets and variables > Actions):
+#   CLOUDFLARE_API_TOKEN   token com: Account > Cloudflare Pages > Edit
+#   CLOUDFLARE_ACCOUNT_ID  o id da conta Cloudflare
+#   BASIC_AUTH_USER        opcionais: se presentes, são gravados como
+#   BASIC_AUTH_PASS        secrets do projeto a cada deploy. Se ausentes,
+#                          valem os que estiverem no painel do Pages.
+#
+# Variável opcional (mesma tela, aba Variables):
+#   CLOUDFLARE_PAGES_PROJECT  nome do projeto no Pages; padrão "acta".
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Nunca dois deploys ao mesmo tempo; um push novo espera o que está rodando.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  WRANGLER: npx --yes wrangler@4.173.1
+  PROJETO: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'acta' }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+jobs:
+  testes:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: testes
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Monta dist/
+        run: scripts/montar.sh
+
+      - name: Cria o projeto no Pages, se não existir
+        run: |
+          lista="$($WRANGLER pages project list --json)"
+          info="$(PROJETO="$PROJETO" node -e '
+            const txt = require("fs").readFileSync(0, "utf8");
+            const lista = JSON.parse(txt.slice(txt.search(/[[{]/)));
+            const p = lista.find((p) => (p["Project Name"] ?? p.name) === process.env.PROJETO);
+            console.log(p ? "existe " + (p["Git Provider"] ?? "") : "falta");
+          ' <<< "$lista")"
+          case "$info" in
+            falta)
+              echo "projeto \"$PROJETO\" não existe; criando."
+              $WRANGLER pages project create "$PROJETO" --production-branch=main
+              ;;
+            "existe Yes"*)
+              echo "::warning::O projeto \"$PROJETO\" também está ligado ao Git no painel do Cloudflare. Desligue os builds automáticos (Settings > Builds > Branch control) para não publicar cada commit duas vezes."
+              ;;
+            *)
+              echo "projeto \"$PROJETO\" existe."
+              ;;
+          esac
+
+      - name: Grava BASIC_AUTH_USER e BASIC_AUTH_PASS
+        env:
+          BASIC_AUTH_USER: ${{ secrets.BASIC_AUTH_USER }}
+          BASIC_AUTH_PASS: ${{ secrets.BASIC_AUTH_PASS }}
+        run: |
+          if [ -z "$BASIC_AUTH_USER" ] || [ -z "$BASIC_AUTH_PASS" ]; then
+            echo "secrets ausentes no GitHub; valem os do painel do Pages."
+            echo "(sem eles, o middleware recusa todo acesso: falha fechado)"
+            exit 0
+          fi
+          printf '%s' "$BASIC_AUTH_USER" | $WRANGLER pages secret put BASIC_AUTH_USER --project-name "$PROJETO"
+          printf '%s' "$BASIC_AUTH_PASS" | $WRANGLER pages secret put BASIC_AUTH_PASS --project-name "$PROJETO"
+
+      - name: Publica
+        id: deploy
+        run: |
+          # Roda da raiz para o wrangler achar functions/.
+          $WRANGLER pages deploy dist \
+            --project-name "$PROJETO" \
+            --branch main \
+            --commit-hash "$GITHUB_SHA" \
+            --commit-message "$(git log -1 --format=%s)" \
+            --commit-dirty=false | tee "$RUNNER_TEMP/deploy.log"
+          url="$(grep -oE 'https://[^ ]+\.pages\.dev' "$RUNNER_TEMP/deploy.log" | tail -1 || true)"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
