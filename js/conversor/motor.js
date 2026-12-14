@@ -328,8 +328,9 @@
           try { doCache = await cache.match(spec.url); } catch (e) { doCache = null; }
         }
         if (doCache) return { chave, spec, resp: doCache, veioDoCache: true };
-        // credentials omitidas: o site fica atrás de Basic Auth, e mandar
-        // credenciais para uma origem que responde ACAO:* quebra o CORS.
+        // credentials omitidas: nada do login deste site tem por que ir
+        // para outra origem, e credenciais para uma origem que responde
+        // ACAO:* quebram o CORS.
         const resp = await fetch(spec.url, { mode: "cors", credentials: "omit" });
         if (!resp.ok) {
           // A mensagem na tela é genérica de propósito; o endereço e o

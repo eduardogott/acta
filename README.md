@@ -158,7 +158,9 @@ js/
 tests/                     servidor.py, gerar.py, rodar.ps1, casos/
 scripts/montar.sh          monta dist/ para o deploy (ver "Deploy")
 .github/workflows/         CI e deploy no Cloudflare Pages
-functions/_middleware.js   Basic Auth + COOP/COEP em toda rota
+functions/_middleware.js   login + COOP/COEP em toda rota (ver "Login")
+servidor/                  sessao.js (cookie, senha, tentativas), pagina.js (a tela)
+wrangler.toml              o KV das tentativas de login, para o deploy
 _headers                   os mesmos cabeçalhos, como documentação/fallback
 ```
 
@@ -347,13 +349,14 @@ requests roda só o CI (`.github/workflows/ci.yml`), sem publicar.
 | Job | Onde | O que faz |
 | --- | --- | --- |
 | `testes` | Windows | `tests\rodar.ps1`, todos os casos, no Edge headless |
-| `montagem` | Linux | `scripts/montar.sh` e compila `functions/_middleware.js` |
+| `montagem` | Linux | `scripts/montar.sh`, os testes do login (`tests/servidor.test.mjs`) e compila `functions/_middleware.js` |
 | `deploy` | Linux | só na `main`, depois dos dois acima |
 
 O deploy monta `dist/` com `scripts/montar.sh` (só as páginas, `css/`,
 `js/` e `_headers` — README, TODO e `tests/` não vão para o ar), cria o
-projeto no Pages se ele não existir e roda `wrangler pages deploy` a
-partir da raiz, que é o que faz o `functions/` subir junto.
+projeto no Pages e o KV das tentativas de login se não existirem, confere
+os segredos do login e roda `wrangler pages deploy` a partir da raiz, que
+é o que faz o `functions/` subir junto.
 
 Configuração, uma vez, no GitHub: **Settings → Secrets and variables →
 Actions**.
@@ -361,8 +364,8 @@ Actions**.
 | Secret | Valor |
 | --- | --- |
 | `CLOUDFLARE_ACCOUNT_ID` | painel do Cloudflare → Workers & Pages → Account ID (à direita) |
-| `CLOUDFLARE_API_TOKEN` | painel → My Profile → API Tokens → Create Token → Custom token, permissão **Account → Cloudflare Pages → Edit** |
-| `BASIC_AUTH_USER`, `BASIC_AUTH_PASS` | opcionais. Se existirem, cada deploy os grava como secrets do projeto; se não, valem os do painel do Pages. Sem nenhum dos dois o middleware recusa todo acesso (falha fechado). |
+| `CLOUDFLARE_API_TOKEN` | painel → My Profile → API Tokens → Create Token → Custom token, permissões **Account → Cloudflare Pages → Edit** e **Account → Workers KV Storage → Edit** |
+| `ACTA_USUARIO`, `ACTA_SENHA` | o login do site (ver "Login" abaixo). Cada deploy os grava no projeto. Se não estiverem aqui, valem os que já estão no projeto; se não estiverem em lugar nenhum, o deploy falha. |
 
 O projeto se chama `acta` no Pages; para outro nome, crie a variável
 `CLOUDFLARE_PAGES_PROJECT` (aba *Variables*, mesma tela).
@@ -379,6 +382,75 @@ Para publicar do próprio computador:
 scripts/montar.sh
 npx wrangler@4.173.1 pages deploy dist --project-name acta --branch main
 ```
+
+(o `id` do KV no `wrangler.toml` precisa ser o de verdade antes — ver o
+comentário no arquivo.)
+
+## Login
+
+O site inteiro fica atrás de uma tela de login (`/entrar`), feita pelo
+`functions/_middleware.js`, que roda antes de qualquer arquivo ser
+servido. Sem sessão, quem abre uma página vai para o login e volta para
+ela depois de entrar; qualquer outro arquivo responde 401. O botão
+**Sair** fica no cabeçalho, ao lado do tema (montado pelo
+`js/comum/nav.js`).
+
+**Segredos** — ficam no projeto do Cloudflare Pages, nunca no
+repositório (que é público):
+
+| Secret | O que é |
+| --- | --- |
+| `ACTA_USUARIO` / `ACTA_SENHA` | o login. O deploy copia dos secrets do GitHub de mesmo nome. |
+| `ACTA_SEGREDO` | a chave das sessões. O deploy gera sozinho, na primeira vez, e ele não passa pelo GitHub. |
+
+Faltando qualquer um dos três, ninguém entra: a resposta é 503 em toda
+rota. Nunca o site aberto por esquecimento de configuração.
+
+**Trocar a senha** — mude `ACTA_SENHA` no GitHub e rode o deploy. Todas
+as sessões abertas caem na hora, porque a chave do cookie é derivada da
+senha. Para derrubar as sessões sem trocar a senha, apague `ACTA_SEGREDO`
+no painel do Pages (Settings → Variables and Secrets) e rode o deploy:
+ele gera outro.
+
+**O que protege o quê** (detalhes no cabeçalho de `servidor/sessao.js`):
+
+- **Sessão** — cookie `__Host-acta-sessao`, `HttpOnly` (o JavaScript da
+  página não o lê), `Secure`, `SameSite=Strict`, válido por 12 horas. É
+  assinado com HMAC-SHA256; não há sessão guardada em servidor, e mexer
+  em qualquer caractere (inclusive na validade) o invalida.
+- **Senha** — comparada em tempo constante, usuário e senha sempre os
+  dois, sem curto-circuito. A mensagem de erro não diz qual dos dois
+  errou.
+- **Força bruta** — 5 erros em 15 minutos bloqueiam o endereço (o IPv4,
+  ou o /64 inteiro do IPv6) até a janela acabar, mesmo com a senha
+  certa. A contagem fica no KV `acta-tentativas`; o endereço não é
+  gravado, só um HMAC dele.
+- **CSRF** — `POST /entrar` e `POST /sair` só são aceitos vindos de uma
+  página do próprio site (cabeçalho `Origin`). Sair não existe por GET.
+- **Redirecionamento** — o "volta para onde ia" só aceita caminho do
+  próprio site; `//outro.site` e afins viram `/`.
+- **A tela** — vem com Content-Security-Policy estrita (nada de outra
+  origem; scripts e estilos só com o nonce daquela resposta), não pode
+  ser posta num `<iframe>` e não fica em cache.
+
+Os testes do login estão em `tests/servidor.test.mjs`, no Node, sem
+dependência:
+
+```sh
+node --test tests/servidor.test.mjs
+```
+
+Para rodar o site com o login de verdade na máquina, crie um `.dev.vars`
+na raiz (já está no `.gitignore`) com os três segredos e use o
+`wrangler pages dev`:
+
+```sh
+scripts/montar.sh
+npx wrangler@4.173.1 pages dev dist
+```
+
+A suíte do navegador (`tests/rodar.ps1`) serve os arquivos direto, sem o
+middleware, e por isso não precisa de login.
 
 ## Conversor de mídia (`conversor.html`)
 
@@ -583,9 +655,9 @@ depois do trabalho faz a barra de um arquivo mexer com o log do próximo.
   Isso funciona porque o jsDelivr responde com
   `access-control-allow-origin: *` (o `fetch` passa) e
   `cross-origin-resource-policy: cross-origin` (satisfaz o COEP
-  `require-corp`). O `fetch` vai com `credentials: "omit"`: o site fica
-  atrás de Basic Auth, e mandar credenciais para uma origem que responde
-  `ACAO: *` quebraria o CORS.
+  `require-corp`). O `fetch` vai com `credentials: "omit"`: nada do login
+  deste site tem por que ir para outra origem, e credenciais para uma
+  origem que responde `ACAO: *` quebrariam o CORS.
 - As URLs passadas ao `ffmpeg.load()` precisam ser **absolutas**. Elas são
   repassadas ao worker `814.ffmpeg.js`, que faz `importScripts(coreURL)`;
   lá dentro um caminho relativo resolveria contra a pasta do worker, não a

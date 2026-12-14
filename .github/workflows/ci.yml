@@ -1,5 +1,6 @@
 # Roda a suíte de testes (tests/rodar.ps1, no Edge headless do runner
-# Windows) e confere que o site monta e que a Pages Function compila.
+# Windows), os testes do login (tests/servidor.test.mjs, no Node) e
+# confere que o site monta e que a Pages Function compila.
 # Pushes na main são testados pelo deploy.yml, que chama este workflow
 # antes de publicar.
 name: CI
@@ -39,5 +40,7 @@ jobs:
           node-version: 22
       - name: Monta dist/
         run: scripts/montar.sh
+      - name: Testes do login (functions/ e servidor/)
+        run: node --test tests/servidor.test.mjs
       - name: Compila a Pages Function (functions/_middleware.js)
         run: npx --yes wrangler@4.173.1 pages functions build --outdir "$RUNNER_TEMP/functions"

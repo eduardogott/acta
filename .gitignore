@@ -20,3 +20,7 @@ tests/relato.txt
 docs/
 # Saída de scripts/montar.sh (deploy)
 dist/
+
+# Segredos de desenvolvimento local do wrangler (nunca commitar)
+.dev.vars
+.wrangler/

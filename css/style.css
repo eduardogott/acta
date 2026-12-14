@@ -657,5 +657,20 @@ footer .footer-versao{
   .site-nav{font-size:12.5px;}
 }
 
+/* Sair: ao lado do botão de tema, com o mesmo peso dele (js/comum/nav.js
+   junta os dois em .acoes-cabecalho). */
+.acoes-cabecalho{display:flex; align-items:center; gap:2px;}
+.form-sair{margin:0;}
+.botao-sair{
+  font-size:13px;
+  color:var(--text-muted);
+  padding:6px 10px;
+  border-radius:6px;
+}
+.botao-sair:hover{color:var(--danger); background:var(--accent-soft);}
+@media (max-width:980px){
+  .acoes-cabecalho{order:2;}
+}
+
 /* Classe utilitária genérica de ocultar (usada por ambas as páginas) */
 .escondido{display:none;}

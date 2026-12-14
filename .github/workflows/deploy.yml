@@ -1,14 +1,20 @@
 # Publica o site no Cloudflare Pages: monta dist/ (scripts/montar.sh, que
-# também carimba a versão no rodapé), cria o projeto se não existir e faz
-# o deploy de produção junto com functions/_middleware.js. Roda depois que
-# os testes passam na main, ou à mão pela aba Actions ("Run workflow").
+# também carimba a versão no rodapé), cria o projeto e o KV das tentativas
+# de login se não existirem, confere os segredos do login e faz o deploy
+# de produção junto com functions/_middleware.js. Roda depois que os
+# testes passam na main, ou à mão pela aba Actions ("Run workflow").
 #
 # Secrets do repositório (Settings > Secrets and variables > Actions):
 #   CLOUDFLARE_API_TOKEN   token com: Account > Cloudflare Pages > Edit
+#                          e Account > Workers KV Storage > Edit
 #   CLOUDFLARE_ACCOUNT_ID  o id da conta Cloudflare
-#   BASIC_AUTH_USER        opcionais: se presentes, são gravados como
-#   BASIC_AUTH_PASS        secrets do projeto a cada deploy. Se ausentes,
-#                          valem os que estiverem no painel do Pages.
+#   ACTA_USUARIO           usuário e senha do login. Se presentes, são
+#   ACTA_SENHA             gravados no projeto a cada deploy. Se ausentes,
+#                          valem os que já estiverem no projeto; se não
+#                          houver nem lá, o deploy falha em vez de subir um
+#                          site em que ninguém entra.
+# ACTA_SEGREDO (a chave das sessões) não passa pelo GitHub: o deploy gera
+# um aleatório direto no projeto, na primeira vez.
 #
 # Variável opcional (mesma tela, aba Variables):
 #   CLOUDFLARE_PAGES_PROJECT  nome do projeto no Pages; padrão "acta".
@@ -57,7 +63,7 @@ jobs:
           lista="$($WRANGLER pages project list --json)"
           info="$(PROJETO="$PROJETO" node -e '
             const txt = require("fs").readFileSync(0, "utf8");
-            const lista = JSON.parse(txt.slice(txt.search(/[[{]/)));
+            const lista = JSON.parse(txt.slice(txt.search(/^[[{]/m)));
             const p = lista.find((p) => (p["Project Name"] ?? p.name) === process.env.PROJETO);
             console.log(p ? "existe " + (p["Git Provider"] ?? "") : "falta");
           ' <<< "$lista")"
@@ -74,18 +80,62 @@ jobs:
               ;;
           esac
 
-      - name: Grava BASIC_AUTH_USER e BASIC_AUTH_PASS
-        env:
-          BASIC_AUTH_USER: ${{ secrets.BASIC_AUTH_USER }}
-          BASIC_AUTH_PASS: ${{ secrets.BASIC_AUTH_PASS }}
+      - name: Acha ou cria o KV das tentativas de login
         run: |
-          if [ -z "$BASIC_AUTH_USER" ] || [ -z "$BASIC_AUTH_PASS" ]; then
-            echo "secrets ausentes no GitHub; valem os do painel do Pages."
-            echo "(sem eles, o middleware recusa todo acesso: falha fechado)"
-            exit 0
+          titulo="$PROJETO-tentativas"
+          achar() {
+            $WRANGLER kv namespace list | TITULO="$titulo" node -e '
+              const txt = require("fs").readFileSync(0, "utf8");
+              const lista = JSON.parse(txt.slice(txt.search(/^[[{]/m)));
+              const ns = lista.find((n) => n.title === process.env.TITULO);
+              if (ns) console.log(ns.id);
+            '
+          }
+          id="$(achar)"
+          if [ -z "$id" ]; then
+            echo "KV \"$titulo\" não existe; criando."
+            $WRANGLER kv namespace create "$titulo"
+            id="$(achar)"
           fi
-          printf '%s' "$BASIC_AUTH_USER" | $WRANGLER pages secret put BASIC_AUTH_USER --project-name "$PROJETO"
-          printf '%s' "$BASIC_AUTH_PASS" | $WRANGLER pages secret put BASIC_AUTH_PASS --project-name "$PROJETO"
+          if ! [[ "$id" =~ ^[0-9a-f]{32}$ ]]; then
+            echo "::error::Não consegui achar o id do KV \"$titulo\"."
+            exit 1
+          fi
+          echo "KV \"$titulo\": $id"
+          # Só na cópia do runner; o wrangler.toml commitado fica com o marcador.
+          sed -i -E \
+            -e "s/^id = \"0{32}\"/id = \"$id\"/" \
+            -e "s/^name = \"acta\"/name = \"$PROJETO\"/" \
+            wrangler.toml
+          grep -q "id = \"$id\"" wrangler.toml
+
+      - name: Segredos do login
+        env:
+          ACTA_USUARIO: ${{ secrets.ACTA_USUARIO }}
+          ACTA_SENHA: ${{ secrets.ACTA_SENHA }}
+        run: |
+          existentes="$($WRANGLER pages secret list --project-name "$PROJETO")"
+          tem() { grep -qE "^[[:space:]]*- $1:" <<< "$existentes"; }
+          gravar() { printf '%s' "$2" | $WRANGLER pages secret put "$1" --project-name "$PROJETO"; }
+
+          if [ -n "$ACTA_USUARIO" ] && [ -n "$ACTA_SENHA" ]; then
+            gravar ACTA_USUARIO "$ACTA_USUARIO"
+            gravar ACTA_SENHA "$ACTA_SENHA"
+          elif tem ACTA_USUARIO && tem ACTA_SENHA; then
+            echo "ACTA_USUARIO e ACTA_SENHA não estão no GitHub; valem os do projeto."
+          else
+            echo "::error::Faltam ACTA_USUARIO e ACTA_SENHA — nos secrets do GitHub e no projeto. Sem eles ninguém entra no site. Ver README, seção Login."
+            exit 1
+          fi
+
+          if tem ACTA_SEGREDO; then
+            echo "ACTA_SEGREDO já existe no projeto."
+          else
+            echo "ACTA_SEGREDO não existe; gerando um aleatório (48 bytes)."
+            segredo="$(openssl rand -base64 48 | tr -d '\n')"
+            echo "::add-mask::$segredo"
+            gravar ACTA_SEGREDO "$segredo"
+          fi
 
       - name: Publica
         id: deploy
